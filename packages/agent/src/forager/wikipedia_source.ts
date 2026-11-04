@@ -312,8 +312,12 @@ export class WikipediaSource implements ForagerSource {
 
       for (let j = 1; j < h3Split.length; j++) {
         const subClean = clean(h3Split[j]!);
-        const headingGuess = subClean.split(/[.,;]/)[0]?.slice(0, 60).trim() || `subsection-${j}`;
-        const subSlug = slugify(headingGuess) || `sub${j}`;
+        // Drop the "[edit]" link and any "Main article:" hatnote that follows
+        // the heading, so neither leaks into the chunk id.
+        const headingGuess = subClean.split(/main article:/i)[0]!
+          .replace(/\[\s*edit\s*\]/gi, ' ')
+          .split(/[.,;]/)[0]?.slice(0, 60).trim() || `subsection-${j}`;
+        const subSlug = slugify(headingGuess).slice(0, 40).replace(/_+$/, '') || `sub${j}`;
         emitSection(`${sSlug}_${subSlug}`, `${sTitle} → ${headingGuess}`, subClean);
       }
     }

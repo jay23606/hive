@@ -3,6 +3,17 @@
 All notable changes to HIVE are documented here.  
 Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
+## Unreleased — Wikipedia chunk ids no longer leak wiki markup
+
+- The Wikipedia adapter strips `[edit]` links and `Main article:` hatnotes from
+  H3 headings before building chunk ids, and caps the heading part of the id at
+  40 characters (it was 60). Ids like `..._early_years_edit_main_article_…`
+  become `..._early_years`.
+- **Ids change for affected H3 sections** — those with an `[edit]` link (which
+  most H3s carry), a hatnote, or a heading longer than 40 characters. Bees
+  re-emit those fragments on their next sweep, so expect a one-time burst of
+  new fragment ids in `/api/fragments` after upgrading.
+
 ## v1.4.1 — Query-only demo token, liveness signals on the dashboard
 
 **Security: the public demo token no longer grants admin access.** A queen
