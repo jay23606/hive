@@ -2,6 +2,7 @@ package dashboard
 
 import (
 	"context"
+	"net/http"
 	"regexp"
 	"strings"
 	"time"
@@ -56,10 +57,33 @@ func dashboardActorName(user string) string {
 	}
 }
 
+// dashboardActorNameFor names the request's actor in a note. A proven GitHub
+// login link on the session (#20085) is who the person is on GitHub, so it is
+// named with an @-mention. Otherwise a non-GitHub sign-in identity is named
+// with a note that no GitHub login is linked.
+func (s *Server) dashboardActorNameFor(r *http.Request) string {
+	if sess := s.sessionFromRequest(r); sess != nil {
+		if login := sess.activeGitHubLogin(time.Now()); login != "" {
+			return dashboardActorName(login)
+		}
+	}
+	user := strings.TrimSpace(r.Header.Get("X-Hive-User"))
+	if user == "" || dashboardActorLoginRe.MatchString(user) {
+		return dashboardActorName(user)
+	}
+	return dashboardActorName(user) + " (no linked GitHub login)"
+}
+
 // dashboardActorEntry is one line of a note: what was done, by whom, what
 // labels changed (may be empty) and when.
 func dashboardActorEntry(action, user, detail string, at time.Time) string {
-	entry := action + " from the Hive dashboard by " + dashboardActorName(user)
+	return dashboardActorEntryNamed(action, dashboardActorName(user), detail, at)
+}
+
+// dashboardActorEntryNamed is dashboardActorEntry for an actor already named
+// by dashboardActorNameFor.
+func dashboardActorEntryNamed(action, name, detail string, at time.Time) string {
+	entry := action + " from the Hive dashboard by " + name
 	if detail = strings.TrimSpace(detail); detail != "" {
 		entry += ": " + detail
 	}
@@ -129,7 +153,8 @@ func (s *Server) noteDashboardActor(ctx context.Context, repoFull string, number
 // PR for user (released as repoItemApprovalReleased names them): the
 // `needs-human` park and the sentinel label. The relayed `/lgtm` and
 // `/approve` comments already name the person; the label removals did not.
-func (s *Server) noteApprovalReleased(ctx context.Context, repoFull string, number int, user string, released []string) {
+// actor is the name dashboardActorNameFor gives the person.
+func (s *Server) noteApprovalReleased(ctx context.Context, repoFull string, number int, actor string, released []string) {
 	var removed []string
 	for _, r := range released {
 		switch r {
@@ -143,5 +168,5 @@ func (s *Server) noteApprovalReleased(ctx context.Context, repoFull string, numb
 		return
 	}
 	s.noteDashboardActor(ctx, repoFull, number, dashboardActorKindApproval,
-		dashboardActorEntry("Approved", user, dashboardActorLabelChange(nil, removed), time.Now()))
+		dashboardActorEntryNamed("Approved", actor, dashboardActorLabelChange(nil, removed), time.Now()))
 }

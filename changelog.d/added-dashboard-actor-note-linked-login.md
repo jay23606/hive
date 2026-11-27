@@ -1,0 +1,1 @@
+- The dashboard's actor note on an item now names a person's proven GitHub login when their session has an active link, and says `(no linked GitHub login)` after a non-GitHub sign-in identity when none is linked (#20126).

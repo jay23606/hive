@@ -4,9 +4,13 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/hivecommons/hive/pkg/config"
 )
 
 // TestRepoItemHoldNoteNamesDashboardUserAndIsEditedInPlace: a hold release
@@ -64,16 +68,94 @@ func TestApprovalNoteNamesReleasedLabelsOnly(t *testing.T) {
 	srv := newRepoHoldServer(t, mock)
 	ctx := context.Background()
 
-	srv.noteApprovalReleased(ctx, "testorg/testrepo", 7, "writer", []string{"approval-recorded", "admitted"})
+	srv.noteApprovalReleased(ctx, "testorg/testrepo", 7, dashboardActorName("writer"), []string{"approval-recorded", "admitted"})
 	if mock.commentPosts != 0 {
 		t.Fatalf("approval without a released label posted %d comments, want none", mock.commentPosts)
 	}
-	srv.noteApprovalReleased(ctx, "testorg/testrepo", 7, "writer", []string{"approval-recorded", "needs-human"})
+	srv.noteApprovalReleased(ctx, "testorg/testrepo", 7, dashboardActorName("writer"), []string{"approval-recorded", "needs-human"})
 	if mock.commentPosts != 1 {
 		t.Fatalf("approval lifting needs-human: posts=%d, want 1", mock.commentPosts)
 	}
 	if body := fmt.Sprint(mock.comments[0]["body"]); !strings.Contains(body, "Approved from the Hive dashboard by @writer: `needs-human` removed") {
 		t.Fatalf("approval note = %q, want the user and the lifted label", body)
+	}
+}
+
+// postRepoHoldWithSession is postRepoHold for a request that carries the
+// session cookie and the X-Hive-User the server sets from it (sess.Username).
+func postRepoHoldWithSession(t *testing.T, srv *Server, user, sessionID string, owner, held bool) *httptest.ResponseRecorder {
+	t.Helper()
+	body := `{"held":` + map[bool]string{true: "true", false: "false"}[held] + `}`
+	req := httptest.NewRequest(http.MethodPost, "/api/repos/testorg/testrepo/items/7/hold", strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("X-Hive-User", user)
+	req.AddCookie(&http.Cookie{Name: sessionCookieName, Value: sessionID})
+	if owner {
+		markOwnerRequest(req)
+	}
+	w := httptest.NewRecorder()
+	srv.mux.ServeHTTP(w, req)
+	return w
+}
+
+// TestRepoItemHoldNoteNamesLinkedGitHubLogin: a session with a proven GitHub
+// link names the person by that login in the hold note, not by the sign-in
+// subject the audit entry keeps (hivecommons/hive#20126).
+func TestRepoItemHoldNoteNamesLinkedGitHubLogin(t *testing.T) {
+	mock := &repoHoldMock{issueLabels: []string{"hold"}}
+	srv := newRepoHoldServer(t, mock)
+	sid := srv.createUserSessionWithGitHubLogin(linkOIDCUser, config.RoleRead, linkGitHub, time.Now())
+
+	if w := postRepoHoldWithSession(t, srv, linkOIDCUser, sid, true, true); w.Code != http.StatusOK {
+		t.Fatalf("owner add: code=%d body=%s", w.Code, w.Body.String())
+	}
+	if mock.commentPosts != 1 {
+		t.Fatalf("posts=%d, want one note", mock.commentPosts)
+	}
+	body := fmt.Sprint(mock.comments[0]["body"])
+	if !strings.Contains(body, "Hold added from the Hive dashboard by @"+linkGitHub+": `hive-pause/h1` added") || strings.Contains(body, linkOIDCUser) {
+		t.Fatalf("hold note = %q, want the proven login @alice-gh and no sign-in subject", body)
+	}
+}
+
+// TestRepoItemHoldNoteFallsBackWithoutActiveLink: with no active link the
+// note names the sign-in identity and says no GitHub login is linked. That
+// covers a session with no link, one past sessionGitHubLinkTTL, and one
+// whose link an owner revoked.
+func TestRepoItemHoldNoteFallsBackWithoutActiveLink(t *testing.T) {
+	const want = "Hold added from the Hive dashboard by `custom:alice-sub` (no linked GitHub login): `hive-pause/h1` added"
+	cases := map[string]func(t *testing.T, srv *Server) string{
+		"no link": func(t *testing.T, srv *Server) string {
+			return srv.createUserSession(linkOIDCUser, config.RoleRead)
+		},
+		"link past TTL": func(t *testing.T, srv *Server) string {
+			id := srv.createUserSessionWithGitHubLogin(linkOIDCUser, config.RoleRead, linkGitHub, time.Now())
+			srv.sessionMu.Lock()
+			srv.userSessions[id].GitHubLinkSetAt = time.Now().Add(-sessionGitHubLinkTTL - time.Minute)
+			srv.sessionMu.Unlock()
+			return id
+		},
+		"link revoked": func(t *testing.T, srv *Server) string {
+			srv.sessionStorePath = filepath.Join(t.TempDir(), "dashboard-sessions.json")
+			id := srv.createUserSessionWithGitHubLogin(linkOIDCUser, config.RoleRead, linkGitHub, time.Now())
+			if w := revokeReq(t, srv, `{"identity":"`+linkOIDCUser+`"}`, true); w.Code != http.StatusOK {
+				t.Fatalf("revoke: code=%d body=%s", w.Code, w.Body.String())
+			}
+			return id
+		},
+	}
+	for name, setup := range cases {
+		t.Run(name, func(t *testing.T) {
+			mock := &repoHoldMock{issueLabels: []string{"hold"}}
+			srv := newRepoHoldServer(t, mock)
+			sid := setup(t, srv)
+			if w := postRepoHoldWithSession(t, srv, linkOIDCUser, sid, true, true); w.Code != http.StatusOK {
+				t.Fatalf("owner add: code=%d body=%s", w.Code, w.Body.String())
+			}
+			if body := fmt.Sprint(mock.comments[0]["body"]); !strings.Contains(body, want) {
+				t.Fatalf("hold note = %q, want %q", body, want)
+			}
+		})
 	}
 }
 
