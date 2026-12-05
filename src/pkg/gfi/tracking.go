@@ -64,11 +64,106 @@ var (
 	ghawManagedRE = regexp.MustCompile(`(?i)\bautomatically\s+managed\s+by\s+GitHub\s+Agentic\s+Workflows\b|\bdo\s+not\s+close\s+this\s+issue\s+manually\b|\bdo\s+not\s+assign\s+to\s+an\s+agent\b`)
 )
 
-// HasTrackingMarker reports whether text carries TrackingMarker.
-func HasTrackingMarker(text string) bool { return trackingMarkerRE.MatchString(text) }
+// HasTrackingMarker reports whether text carries TrackingMarker as a real
+// HTML comment. A copy quoted in a code span or fenced block does not count
+// (hivecommons/hive#21695).
+func HasTrackingMarker(text string) bool {
+	return trackingMarkerRE.MatchString(stripCode(text))
+}
 
-// HasGHAWMarker reports whether text carries any `<!-- gh-aw-… -->` marker.
-func HasGHAWMarker(text string) bool { return ghawMarkerRE.MatchString(text) }
+// HasGHAWMarker reports whether text carries any `<!-- gh-aw-… -->` marker
+// as a real HTML comment, ignoring copies inside code.
+func HasGHAWMarker(text string) bool {
+	return ghawMarkerRE.MatchString(stripCode(text))
+}
+
+// stripCode blanks fenced code blocks (``` or ~~~) and inline code spans
+// (one or more backticks closed by a run of the same length), so that a
+// marker only quoted as code is not read as a real HTML comment.
+func stripCode(text string) string {
+	if !strings.Contains(text, "`") && !strings.Contains(text, "~~~") {
+		return text
+	}
+	var out, para strings.Builder
+	// A paragraph is buffered and stripped as one string, because a code
+	// span may run across line breaks but never across a blank line.
+	flush := func() {
+		out.WriteString(stripInlineCode(para.String()))
+		para.Reset()
+	}
+	fence := ""
+	for _, line := range strings.SplitAfter(text, "\n") {
+		trimmed := strings.TrimLeft(line, " \t")
+		switch {
+		case fence != "":
+			if strings.HasPrefix(trimmed, fence) {
+				fence = ""
+			}
+			out.WriteString("\n")
+		case strings.HasPrefix(trimmed, "```"):
+			flush()
+			fence = "```"
+			out.WriteString("\n")
+		case strings.HasPrefix(trimmed, "~~~"):
+			flush()
+			fence = "~~~"
+			out.WriteString("\n")
+		case strings.TrimSpace(line) == "":
+			flush()
+			out.WriteString(line)
+		default:
+			para.WriteString(line)
+		}
+	}
+	flush()
+	return out.String()
+}
+
+// stripInlineCode removes inline code spans from one paragraph of Markdown,
+// which may span several lines. An opening run of n backticks is closed by
+// the next run of exactly n; an unclosed run is left as text.
+func stripInlineCode(line string) string {
+	var out strings.Builder
+	for i := 0; i < len(line); {
+		if line[i] != '`' {
+			out.WriteByte(line[i])
+			i++
+			continue
+		}
+		n := 0
+		for i+n < len(line) && line[i+n] == '`' {
+			n++
+		}
+		end := closingRun(line, i+n, n)
+		if end < 0 {
+			out.WriteString(line[i : i+n])
+			i += n
+			continue
+		}
+		i = end
+	}
+	return out.String()
+}
+
+// closingRun returns the index just past the next run of exactly n
+// backticks at or after from, or -1 if there is none.
+func closingRun(line string, from, n int) int {
+	for j := from; j < len(line); {
+		if line[j] != '`' {
+			j++
+			continue
+		}
+		m := 0
+		for j+m < len(line) && line[j+m] == '`' {
+			m++
+		}
+		if m == n {
+			return j + m
+		}
+		j += m
+	}
+	return -1
+}
 
 // TrackingReason classifies an issue as a tracking/archive issue. It
 // returns "label" for TrackingLabel, "marker" for TrackingMarker in the

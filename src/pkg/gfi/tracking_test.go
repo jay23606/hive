@@ -151,3 +151,36 @@ func TestSweepWithdrawsGHAWManagedIssue(t *testing.T) {
 		t.Fatalf("withdrawn note does not explain the gh-aw reason:\n%s", note)
 	}
 }
+
+// TestTrackingMarkersInCodeAreIgnored covers hivecommons/hive#21695: a
+// marker that is only quoted in a code span or a fenced block is text, not
+// a real HTML comment, so the issue is not tracking.
+func TestTrackingMarkersInCodeAreIgnored(t *testing.T) {
+	cases := []struct {
+		name string
+		body string
+		want string
+	}{
+		{"marker in code span", "Document it next to `<!-- hive:tracking -->` in the docs", ""},
+		{"marker in double-backtick span", "Use ``<!-- hive:tracking -->`` as the marker", ""},
+		{"marker in fenced block", "Example:\n```\n<!-- hive:tracking -->\n```\n", ""},
+		{"marker in tilde fence", "Example:\n~~~html\n<!-- hive:tracking -->\n~~~\n", ""},
+		{"marker in code span across lines", "Document it next to `<!--\nhive:tracking -->` in the docs", ""},
+		{"stray backtick does not reach past blank line", "a ` stray\n\n<!-- hive:tracking -->\n\nlater `x`", "marker"},
+		{"real marker on its own line", "Report archive.\n<!-- hive:tracking -->\n", "marker"},
+		{"real marker plus code-span copy", "Quoted `<!-- hive:tracking -->` here.\n\n<!-- hive:tracking -->\n", "marker"},
+		{"gh-aw marker in code span", "Document `<!-- gh-aw-expires: 2026-11-26 -->` in the docs", ""},
+		{"gh-aw marker in fenced block", "Example:\n```\n<!-- gh-aw-detection-runs -->\n```\n", ""},
+		{"real gh-aw marker on its own line", "log\n<!-- gh-aw-detection-runs -->\n", "gh-aw-marker"},
+		{"real gh-aw marker plus code-span copy", "Quoted `<!-- gh-aw-detection-runs -->` here.\n\n<!-- gh-aw-detection-runs -->\n", "gh-aw-marker"},
+		{"keep-open sentence in code span still counts", "Say `Keep this issue open` in the body.", "keep-open"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, ok := TrackingReason("", nil, tc.body)
+			if got != tc.want || ok != (tc.want != "") {
+				t.Fatalf("TrackingReason = %q,%v want %q", got, ok, tc.want)
+			}
+		})
+	}
+}

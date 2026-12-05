@@ -1,0 +1,1 @@
+- Tracking detection: a `<!-- hive:tracking -->` or `<!-- gh-aw-… -->` marker quoted in a code span or fenced block no longer hides the issue as a tracking issue; only a real HTML comment counts (#21695).
