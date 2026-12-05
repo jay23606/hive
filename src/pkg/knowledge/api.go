@@ -406,6 +406,16 @@ func (k *KnowledgeAPI) CreateFact(ctx context.Context, req CreateFactRequest) er
 	layer := LayerType(req.Layer)
 	client := k.clientForLayer(layer)
 	if client == nil {
+		// A connected local channel (vault) takes approved facts too, as it does
+		// for import; the reserved automation vault is never matched here.
+		if v := k.vaultByName(req.Layer); v != nil {
+			if err := v.WriteFacts([]ExtractedFact{fact}); err != nil {
+				return fmt.Errorf("writing fact to channel %q: %w", req.Layer, err)
+			}
+			k.triggerVaultReindex(v.RootDir())
+			k.logger.Info("fact created", "title", req.Title, "channel", req.Layer, "type", req.Type)
+			return nil
+		}
 		return fmt.Errorf("layer %s has no configured endpoint", req.Layer)
 	}
 

@@ -1607,7 +1607,10 @@
     }
 
     function kbOpenCreate() {
-      const layers = (_kbCache || {}).layers || [];
+      // Read-only git_source pseudo-layers and the reserved automation vault
+      // cannot take an approved fact (#21678), so they are not offered here.
+      const layers = ((_kbCache || {}).layers || []).filter(l =>
+        l && l.type && l.type !== RESERVED_KB_CHANNEL && !String(l.type).startsWith('git_source:'));
       let layerOpts = '';
       for (const l of layers) {
         const sel = l.type === 'project' ? ' selected' : '';

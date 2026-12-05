@@ -1,0 +1,1 @@
+- The dashboard's "+ New Fact" Layer list no longer offers read-only `git_source:` layers or the reserved `bead-synth-wiki` vault, and approved facts can now be created in a local channel instead of failing with "has no configured endpoint" ([#21678](https://github.com/hivecommons/hive/issues/21678)).
